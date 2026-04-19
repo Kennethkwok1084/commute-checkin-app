@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">commute-checkin-app</string>
+    <string name="shortcut_today_long">打开今日通勤</string>
+    <string name="shortcut_today_short">今日通勤</string>
+    <string name="shortcut_start_long">立即开始通勤</string>
+    <string name="shortcut_start_short">开始通勤</string>
+    <string name="shortcut_off_duty_long">开始下班通勤</string>
+    <string name="shortcut_off_duty_short">下班通勤</string>
+    <string name="shortcut_exception_long">快速标记异常</string>
+    <string name="shortcut_exception_short">标记异常</string>
+    <string name="widget_today_desc">今日通勤状态</string>
+    <string name="widget_countdown_desc">倒计时组件</string>
+</resources>

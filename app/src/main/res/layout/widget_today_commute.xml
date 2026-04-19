@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FFFFFFFF"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <TextView
+        android:id="@+id/widget_state_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="今日待开始"
+        android:textColor="#FF111111"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_route_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="路线：3号线通勤线"
+        android:textColor="#FF3C3C43"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/widget_countdown"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="距打卡 25 分钟"
+        android:textColor="#FF007AFF"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_start_button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="#14007AFF"
+        android:gravity="center"
+        android:padding="8dp"
+        android:text="开始通勤"
+        android:textColor="#FF007AFF"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+</LinearLayout>

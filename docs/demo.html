@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>通勤打卡 - 终极完整体版</title>
+    <style>
+        body {
+            margin: 0; display: flex; justify-content: center; align-items: center;
+            min-height: 100vh; 
+            background: linear-gradient(135deg, #1e2025 0%, #111112 100%);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        .device-mockup {
+            width: 390px; height: 844px;
+            border: 14px solid #000; border-radius: 48px;
+            overflow: hidden; 
+            box-shadow: 0 40px 80px rgba(0,0,0,0.5), inset 0 0 10px rgba(255,255,255,0.1);
+            background-color: #F2F2F7; position: relative;
+        }
+        .device-mockup::before {
+            content: ''; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+            width: 120px; height: 30px; background-color: #000;
+            border-bottom-left-radius: 20px; border-bottom-right-radius: 20px;
+            z-index: 100;
+        }
+        canvas {
+            display: block; width: 100%; height: 100%; cursor: default;
+            -webkit-tap-highlight-color: transparent; user-select: none;
+        }
+    </style>
+</head>
+<body>
+
+<div class="device-mockup">
+    <canvas id="uiCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('uiCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const width = 390;
+    const height = 844;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.scale(dpr, dpr);
+
+    const colors = {
+        bg: "#F2F2F7", card: "#FFFFFF", primary: "#007AFF", primaryGrad: ["#2E93FF", "#007AFF"],
+        success: "#34C759", successGrad: ["#4CD964", "#34C759"],
+        warningText: "#FF9500", warningBg: "rgba(255, 149, 0, 0.12)",
+        danger: "#FF3B30", textMain: "#000000", textSec: "#8A8A8E", textTertiary: "#C7C7CC",
+        divider: "rgba(60, 60, 67, 0.1)", lineBg: "#E5E5EA", inactiveTab: "#999999",
+        shadow: "rgba(0, 0, 0, 0.04)"
+    };
+
+    // ================= 状态机与全局数据 =================
+    let state = {
+        currentView: 'LOGIN', // LOGIN, TAB_TODAY, TAB_ROUTES, ROUTE_DETAIL, NODE_EDIT, TAB_HISTORY, TAB_SETTINGS
+        currentTab: 0, 
+        pressedTarget: null, 
+        
+        // --- 核心业务数据 ---
+        routes: [
+            {
+                id: 1, name: "常规上班路线 (主)", time: "45分钟", isActive: true,
+                nodes: [
+                    { title: "到达地铁站", time: "10 分钟", type: "步行", location: "小区东门", radius: "50 米", metro: "无", isTransfer: false, reminder: "准备出门啦", requireConfirm: true },
+                    { title: "准备上 3 号线", time: "8 分钟", type: "地铁上车", location: "体育西路站 A口", radius: "200 米", metro: "3号线", isTransfer: false, reminder: "准备进站安检", requireConfirm: true },
+                    { title: "准备换乘 5 号线", time: "6 分钟", type: "站内换乘", location: "珠江新城站", radius: "100 米", metro: "5号线", isTransfer: true, reminder: "前往 5 号线站台", requireConfirm: false },
+                    { title: "前往公司", time: "5 分钟", type: "步行", location: "科韵路站 B口", radius: "200 米", metro: "无", isTransfer: false, reminder: "出站步行", requireConfirm: true }
+                ]
+            },
+            {
+                id: 2, name: "雨天打车备用", time: "30分钟", isActive: false,
+                nodes: [
+                    { title: "下楼等车", time: "5 分钟", type: "步行", location: "小区地下车库", radius: "50 米", metro: "无", isTransfer: false, reminder: "司机快到了", requireConfirm: true },
+                    { title: "到达公司园区", time: "25 分钟", type: "乘车", location: "公司大楼正门", radius: "500 米", metro: "无", isTransfer: false, reminder: "注意带好随身物品", requireConfirm: true }
+                ]
+            }
+        ],
+        settings: { autoStart: true, skipHoliday: true },
+        
+        selectedRouteIndex: 0,
+        selectedNodeIndex: 0, 
+        
+        // --- 动画状态数据 ---
+        todayState: 'active', // active, completed
+        activeNodeIdx: 1,
+        anim: {
+            lineProgress: 0, targetLineProgress: 0, pulsePhase: 0, animatingLineIndex: -1,
+            btnScale: 1, targetBtnScale: 1, nodeScale: 1, targetNodeScale: 1
+        }
+    };
+
+    // ================= 核心绘图库 =================
+    function drawRoundRect(x, y, w, h, radius, fillStyle, hasShadow = false) {
+        ctx.save();
+        if (hasShadow) { ctx.shadowColor = colors.shadow; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4; }
+        ctx.fillStyle = fillStyle;
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y); ctx.lineTo(x + w - radius, y); ctx.arcTo(x + w, y, x + w, y + radius, radius);
+        ctx.lineTo(x + w, y + h - radius); ctx.arcTo(x + w, y + h, x + w - radius, y + h, radius);
+        ctx.lineTo(x + radius, y + h); ctx.arcTo(x, y + h, x, y + h - radius, radius);
+        ctx.lineTo(x, y + radius); ctx.arcTo(x, y, x + radius, y, radius);
+        ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+
+    function drawGradientRect(x, y, w, h, radius, colorStops, hasShadow = false) {
+        const grad = ctx.createLinearGradient(x, y, x, y + h);
+        grad.addColorStop(0, colorStops[0]); grad.addColorStop(1, colorStops[1]);
+        drawRoundRect(x, y, w, h, radius, grad, hasShadow);
+    }
+
+    function drawText(text, x, y, font, color, align = "left", baseline = "top") {
+        ctx.fillStyle = color; ctx.font = font; ctx.textAlign = align; ctx.textBaseline = baseline;
+        ctx.fillText(text, x, y);
+    }
+
+    function drawIconChevron(x, y, color, direction = 'right') {
+        ctx.beginPath();
+        if (direction === 'right') { ctx.moveTo(x, y-6); ctx.lineTo(x+6, y); ctx.lineTo(x, y+6); }
+        else if (direction === 'left') { ctx.moveTo(x, y-8); ctx.lineTo(x-8, y); ctx.lineTo(x, y+8); }
+        ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+    }
+
+    function drawSwitch(x, y, isOn) {
+        drawRoundRect(x, y, 50, 30, 15, isOn ? colors.success : colors.divider);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath(); ctx.arc(x + (isOn ? 35 : 15), y + 15, 13, 0, Math.PI * 2);
+        ctx.shadowColor = 'rgba(0,0,0,0.2)'; ctx.shadowBlur = 5; ctx.shadowOffsetY = 2;
+        ctx.fill(); ctx.shadowColor = 'transparent';
+    }
+
+    // 绘制 iOS 标准分组列表 (极大地提高了配置页和设置页的复用性)
+    function drawListGroup(x, y, w, items) {
+        const itemH = 50;
+        const h = items.length * itemH;
+        drawRoundRect(x, y, w, h, 14, colors.card, false);
+
+        for(let i=0; i<items.length; i++) {
+            const item = items[i];
+            const iy = y + i * itemH;
+
+            drawText(item.label, x + 16, iy + itemH/2, "400 16px -apple-system", colors.textMain, "left", "middle");
+
+            if (item.type === 'text') {
+                drawText(item.value, x + w - 34, iy + itemH/2, "400 16px -apple-system", colors.textSec, "right", "middle");
+                drawIconChevron(x + w - 16, iy + itemH/2, colors.textTertiary);
+            } else if (item.type === 'switch') {
+                drawSwitch(x + w - 66, iy + 10, item.value);
+            } else if (item.type === 'readonly') {
+                drawText(item.value, x + w - 16, iy + itemH/2, "400 16px -apple-system", colors.textSec, "right", "middle");
+            }
+
+            if (i < items.length - 1) {
+                ctx.fillStyle = colors.divider; ctx.fillRect(x + 16, iy + itemH - 1, w - 16, 1);
+            }
+        }
+        return h;
+    }
+
+    // ================= 物理动画引擎 =================
+    function updatePhysics() {
+        state.anim.btnScale += (state.anim.targetBtnScale - state.anim.btnScale) * 0.25;
+        state.anim.nodeScale += (state.anim.targetNodeScale - state.anim.nodeScale) * 0.2;
+        state.anim.pulsePhase += 0.04;
+        if (Math.abs(state.anim.targetLineProgress - state.anim.lineProgress) > 0.001) {
+            state.anim.lineProgress += (state.anim.targetLineProgress - state.anim.lineProgress) * 0.12;
+        }
+    }
+
+    // ================= 各页面渲染模块 =================
+
+    // 1. 登录页
+    function renderLogin() {
+        drawGradientRect(0, 0, width, height, 0, ["#e0eafc", "#cfdef3"]);
+        drawText("通勤打卡", width/2, 200, "bold 42px -apple-system", colors.textMain, "center");
+        drawText("让每天早晨从容不迫", width/2, 255, "500 16px -apple-system", colors.textSec, "center");
+
+        drawRoundRect(36, 360, 318, 54, 16, colors.card, true);
+        drawText("账号 / 手机号", 56, 377, "400 16px -apple-system", colors.textTertiary);
+        drawRoundRect(36, 430, 318, 54, 16, colors.card, true);
+        drawText("密码 / 验证码", 56, 447, "400 16px -apple-system", colors.textTertiary);
+
+        ctx.save();
+        const cx = 36 + 318/2, cy = 530 + 54/2;
+        ctx.translate(cx, cy); ctx.scale(state.anim.btnScale, state.anim.btnScale); ctx.translate(-cx, -cy);
+        drawGradientRect(36, 530, 318, 54, 16, colors.primaryGrad, true);
+        drawText("登录 / 注册", cx, cy, "bold 17px -apple-system", "#FFFFFF", "center", "middle");
+        ctx.restore();
+
+        drawText("点击即代表同意《用户协议》", width/2, 600, "400 13px -apple-system", colors.textSec, "center");
+    }
+
+    // 2. 首页 (TAB)
+    function renderTabToday() {
+        drawText("早上好，李明", 24, 65, "bold 28px -apple-system", colors.textMain);
+        drawText("4月17日 星期五 · 气温 24°C", 26, 105, "500 14px -apple-system", colors.textSec);
+
+        const route = state.routes[0];
+        drawRoundRect(20, 145, 350, 155, 24, colors.card, true);
+        
+        if(state.todayState !== 'completed') {
+            const currentNode = route.nodes[state.activeNodeIdx];
+            drawRoundRect(40, 165, 72, 26, 8, colors.warningBg);
+            drawText("缓冲紧张", 76, 171, "bold 13px -apple-system", colors.warningText, "center");
+            drawText(currentNode.title, 40, 205, "bold 24px -apple-system", colors.textMain);
+            drawText("距打卡还剩 25 分钟", 40, 240, "400 15px -apple-system", colors.textSec);
+
+            ctx.save();
+            const cx = width/2, cy = 345 + 54/2;
+            ctx.translate(cx, cy); ctx.scale(state.anim.btnScale, state.anim.btnScale); ctx.translate(-cx, -cy);
+            drawGradientRect(32, 345, 326, 54, 16, colors.primaryGrad, true);
+            drawText("记录并进入下一阶段", cx, cy, "600 17px -apple-system", "#FFFFFF", "center", "middle");
+            ctx.restore();
+        } else {
+            drawText("🎉 恭喜，已顺利到达", 40, 185, "bold 24px -apple-system", colors.textMain);
+            drawText("今日总耗时 48 分钟，表现完美", 40, 225, "400 15px -apple-system", colors.textSec);
+        }
+
+        drawText("通勤进度", 28, 435, "bold 20px -apple-system", colors.textMain);
+        drawRoundRect(20, 470, 350, 260, 24, colors.card, true);
+
+        let startY = 500, spacing = 55;
+        for (let i = 0; i < route.nodes.length; i++) {
+            const node = route.nodes[i];
+            const isDone = state.todayState === 'completed' || i < state.activeNodeIdx;
+            const isCurrent = state.todayState !== 'completed' && i === state.activeNodeIdx;
+            const x = 50, y = startY + i * spacing;
+
+            if (i < route.nodes.length - 1) {
+                ctx.fillStyle = colors.lineBg; ctx.fillRect(x - 1.5, y + 14, 3, spacing - 14);
+                if (isDone && (state.todayState === 'completed' || i + 1 < state.activeNodeIdx)) {
+                    ctx.fillStyle = colors.success; ctx.fillRect(x - 1.5, y + 14, 3, spacing - 14);
+                } else if (state.anim.animatingLineIndex === i && state.anim.lineProgress > 0) {
+                    ctx.fillStyle = colors.success; ctx.fillRect(x - 1.5, y + 14, 3, (spacing - 14) * state.anim.lineProgress);
+                }
+            }
+
+            drawText(node.title, x + 24, y - 6, isCurrent ? "600 16px -apple-system" : "500 16px -apple-system", (!isDone && !isCurrent) ? colors.textTertiary : colors.textMain);
+            drawText(isDone ? `${node.time} (实际)` : `${node.time} (计划)`, x + 24, y + 16, "400 13px -apple-system", colors.textSec);
+
+            if (isDone) {
+                ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI*2); ctx.fillStyle = colors.success; ctx.fill();
+            } else if (isCurrent) {
+                ctx.beginPath(); ctx.arc(x, y, 6 + (state.anim.pulsePhase % (Math.PI*2))*2, 0, Math.PI*2);
+                ctx.fillStyle = `rgba(0,122,255,${Math.max(0, 0.6-(state.anim.pulsePhase % (Math.PI*2))*0.1)})`; ctx.fill();
+                ctx.save(); ctx.translate(x,y); ctx.scale(state.anim.nodeScale, state.anim.nodeScale);
+                ctx.beginPath(); ctx.arc(0,0, 7, 0, Math.PI*2); ctx.fillStyle = colors.primary; ctx.fill(); ctx.restore();
+            } else {
+                ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI*2); ctx.fillStyle = colors.textTertiary; ctx.fill();
+            }
+        }
+    }
+
+    // 3. 路线列表 (TAB)
+    function renderTabRoutes() {
+        drawText("我的路线", 24, 65, "bold 34px -apple-system", colors.textMain);
+        for(let i=0; i<state.routes.length; i++) {
+            const rt = state.routes[i]; const y = 130 + i * 100;
+            ctx.save();
+            if(state.pressedTarget === `route_${i}`) { ctx.translate(width/2, y+45); ctx.scale(0.97, 0.97); ctx.translate(-width/2, -(y+45)); }
+            drawRoundRect(20, y, 350, 90, 20, colors.card, true);
+            drawText(rt.name, 40, y + 25, "bold 18px -apple-system", colors.textMain);
+            drawText(`预计耗时 ${rt.time} · 共 ${rt.nodes.length} 个阶段`, 40, y + 55, "400 14px -apple-system", colors.textSec);
+            if(rt.isActive) {
+                drawRoundRect(290, y + 22, 60, 26, 8, "rgba(52,199,89,0.15)");
+                drawText("当前启用", 320, y + 28, "bold 12px -apple-system", colors.success, "center");
+            }
+            drawIconChevron(350, y + 45, colors.textTertiary);
+            ctx.restore();
+        }
+        drawRoundRect(20, 130 + state.routes.length * 100, 350, 60, 16, "rgba(0,122,255,0.08)");
+        drawText("+ 新增备用路线", 195, 130 + state.routes.length * 100 + 30, "600 16px -apple-system", colors.primary, "center", "middle");
+    }
+
+    // 4. 路线详情页
+    function renderRouteDetail() {
+        const rt = state.routes[state.selectedRouteIndex];
+        ctx.fillStyle = "rgba(242, 242, 247, 0.95)"; ctx.fillRect(0, 0, width, 100);
+        drawIconChevron(30, 65, colors.primary, 'left');
+        drawText("返回", 45, 56, "500 17px -apple-system", colors.primary);
+        drawText("路线阶段", width/2, 56, "bold 17px -apple-system", colors.textMain, "center");
+        drawText("点击阶段可进行详细配置。", 24, 115, "400 14px -apple-system", colors.textSec);
+
+        for(let i=0; i<rt.nodes.length; i++) {
+            const nd = rt.nodes[i]; const y = 150 + i * 85;
+            ctx.save();
+            if(state.pressedTarget === `node_${i}`) { ctx.translate(width/2, y+35); ctx.scale(0.97, 0.97); ctx.translate(-width/2, -(y+35)); }
+            drawRoundRect(20, y, 350, 72, 16, colors.card, true);
+            ctx.fillStyle = colors.textTertiary;
+            ctx.fillRect(40, y+27, 16, 2.5); ctx.fillRect(40, y+35, 16, 2.5); ctx.fillRect(40, y+43, 16, 2.5);
+            drawText(nd.title, 75, y + 16, "600 16px -apple-system", colors.textMain);
+            drawText(`${nd.type} · 耗时 ${nd.time}`, 75, y + 42, "400 14px -apple-system", colors.textSec);
+            drawIconChevron(350, y + 36, colors.textTertiary);
+            ctx.restore();
+        }
+        drawRoundRect(20, 150 + rt.nodes.length * 85, 350, 54, 14, "rgba(0,122,255,0.08)");
+        drawText("+ 添加新阶段", 195, 150 + rt.nodes.length * 85 + 27, "600 16px -apple-system", colors.primary, "center", "middle");
+    }
+
+    // 5. 具体的节点编辑表单页
+    function renderNodeEdit() {
+        const nd = state.routes[state.selectedRouteIndex].nodes[state.selectedNodeIndex];
+        ctx.fillStyle = "rgba(242, 242, 247, 0.95)"; ctx.fillRect(0, 0, width, 100);
+        drawIconChevron(30, 65, colors.primary, 'left');
+        drawText("路线", 45, 56, "500 17px -apple-system", colors.primary);
+        drawText("阶段配置", width/2, 56, "bold 17px -apple-system", colors.textMain, "center");
+
+        let curY = 110;
+        drawText("基础信息", 32, curY, "500 13px -apple-system", colors.textSec); curY += 25;
+        curY += drawListGroup(20, curY, 350, [
+            { label: "阶段名称", value: nd.title, type: "text" },
+            { label: "阶段类型", value: nd.type, type: "text" },
+            { label: "预计耗时", value: nd.time, type: "text" }
+        ]);
+
+        curY += 25;
+        drawText("地点与围栏", 32, curY, "500 13px -apple-system", colors.textSec); curY += 25;
+        curY += drawListGroup(20, curY, 350, [
+            { label: "目标地点", value: nd.location, type: "text" },
+            { label: "围栏半径", value: nd.radius, type: "text" },
+            { label: "地铁线路", value: nd.metro, type: "text" },
+            { label: "是否为换乘节点", value: nd.isTransfer, type: "switch" }
+        ]);
+
+        curY += 25;
+        drawText("提醒设置", 32, curY, "500 13px -apple-system", colors.textSec); curY += 25;
+        curY += drawListGroup(20, curY, 350, [
+            { label: "通知文案", value: nd.reminder.substring(0,8)+"...", type: "text" },
+            { label: "需手动确认", value: nd.requireConfirm, type: "switch" }
+        ]);
+
+        ctx.save();
+        const cx = width/2, cy = curY + 60;
+        if(state.pressedTarget === 'save_node') { ctx.translate(cx, cy); ctx.scale(0.95, 0.95); ctx.translate(-cx, -cy); }
+        drawGradientRect(20, curY + 35, 350, 50, 14, colors.primaryGrad, true);
+        drawText("保存阶段配置", cx, cy, "600 16px -apple-system", "#FFFFFF", "center", "middle");
+        ctx.restore();
+        drawText("删除此阶段", cx, cy + 50, "500 15px -apple-system", colors.danger, "center", "middle");
+    }
+
+    // 6. 历史页 (TAB)
+    function renderTabHistory() {
+        drawText("历史记录", 24, 65, "bold 34px -apple-system", colors.textMain);
+        drawText("本月出勤表现", 26, 105, "500 14px -apple-system", colors.textSec);
+
+        drawRoundRect(20, 150, 165, 100, 20, colors.card, true);
+        drawText("准点次数", 36, 165, "500 14px -apple-system", colors.textSec);
+        drawText("14", 36, 195, "bold 34px -apple-system", colors.textMain);
+
+        drawRoundRect(205, 150, 165, 100, 20, colors.card, true);
+        drawText("迟到/异常", 221, 165, "500 14px -apple-system", colors.textSec);
+        drawText("1", 221, 195, "bold 34px -apple-system", colors.warningText);
+
+        drawText("最近记录", 28, 285, "bold 20px -apple-system", colors.textMain);
+        const hd = [
+            { date: "4月16日", time: "08:52 打卡", tag: "准时", color: colors.success, bg:"rgba(52, 199, 89, 0.12)" },
+            { date: "4月15日", time: "08:45 打卡", tag: "准时", color: colors.success, bg:"rgba(52, 199, 89, 0.12)" },
+            { date: "4月14日", time: "09:05 打卡", tag: "迟到", color: colors.warningText, bg: colors.warningBg },
+        ];
+        for(let i=0; i<hd.length; i++) {
+            const y = 325 + i * 82;
+            drawRoundRect(20, y, 350, 68, 18, colors.card, true);
+            drawText(hd[i].date, 40, y + 16, "600 16px -apple-system", colors.textMain);
+            drawText(hd[i].time, 40, y + 38, "400 14px -apple-system", colors.textSec);
+            drawRoundRect(280, y + 20, 55, 28, 8, hd[i].bg);
+            drawText(hd[i].tag, 307.5, y + 34, "bold 13px -apple-system", hd[i].color, "center", "middle");
+        }
+    }
+
+    // 7. 设置页 (TAB - 重构使用了高级 List 组件)
+    function renderTabSettings() {
+        drawText("系统设置", 24, 65, "bold 34px -apple-system", colors.textMain);
+        
+        let curY = 120;
+        drawText("偏好", 32, curY, "500 13px -apple-system", colors.textSec); curY += 25;
+        curY += drawListGroup(20, curY, 350, [
+            { label: "上班打卡时间", value: "09:00", type: "text" },
+            { label: "到达地铁站自动启动", value: state.settings.autoStart, type: "switch" },
+            { label: "法定节假日智能跳过", value: state.settings.skipHoliday, type: "switch" }
+        ]);
+
+        curY += 25;
+        drawText("提醒规则与系统", 32, curY, "500 13px -apple-system", colors.textSec); curY += 25;
+        curY += drawListGroup(20, curY, 350, [
+            { label: "迟到预警阈值", value: "提前 15 分钟", type: "text" },
+            { label: "地图与位置服务授权", value: "已授权", type: "readonly" },
+            { label: "应用版本", value: "V 1.0.0", type: "readonly" }
+        ]);
+
+        // 退出登录按钮
+        ctx.save();
+        const cx = width/2, cy = curY + 50;
+        if(state.pressedTarget === 'logout') { ctx.translate(cx, cy); ctx.scale(0.95, 0.95); ctx.translate(-cx, -cy); }
+        drawRoundRect(20, curY + 25, 350, 50, 14, colors.card, true);
+        drawText("退出登录", cx, cy, "600 16px -apple-system", colors.danger, "center", "middle");
+        ctx.restore();
+    }
+
+    // ================= 底部导航栏 =================
+    function renderBottomNav() {
+        ctx.fillStyle = "rgba(245, 245, 249, 0.95)"; ctx.fillRect(0, 750, width, 94);
+        ctx.fillStyle = colors.divider; ctx.fillRect(0, 750, width, 1);
+        const tabs = ["首页", "路线", "历史", "设置"];
+        const tabWidth = width / 4;
+
+        for (let i = 0; i < 4; i++) {
+            const cx = i * tabWidth + tabWidth / 2;
+            const color = state.currentTab === i ? colors.primary : colors.inactiveTab;
+            ctx.beginPath();
+            if (i===0) { ctx.arc(cx, 770, 9, 0, Math.PI*2); ctx.stroke(); } 
+            else if (i===1) { ctx.rect(cx-8, 762, 16, 16); ctx.stroke(); } 
+            else if (i===2) { ctx.arc(cx, 770, 8, 0, Math.PI*2); ctx.stroke(); } 
+            else { ctx.arc(cx, 770, 7, 0, Math.PI*2); ctx.stroke(); } 
+            ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke();
+            drawText(tabs[i], cx, 792, "600 11px -apple-system", color, "center", "top");
+        }
+        drawRoundRect(130, 826, 130, 5, 2.5, colors.textMain);
+    }
+
+    // ================= 主渲染与交互控制 =================
+    function render() {
+        updatePhysics();
+        ctx.fillStyle = colors.bg; ctx.fillRect(0, 0, width, height);
+
+        if (state.currentView === 'LOGIN') { renderLogin(); }
+        else if (state.currentView === 'ROUTE_DETAIL') { renderRouteDetail(); }
+        else if (state.currentView === 'NODE_EDIT') { renderNodeEdit(); }
+        else {
+            if (state.currentTab === 0) renderTabToday();
+            else if (state.currentTab === 1) renderTabRoutes();
+            else if (state.currentTab === 2) renderTabHistory();
+            else if (state.currentTab === 3) renderTabSettings();
+            renderBottomNav();
+        }
+        requestAnimationFrame(render);
+    }
+
+    function getPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const cx = e.touches ? e.touches[0].clientX : e.clientX;
+        const cy = e.touches ? e.touches[0].clientY : e.clientY;
+        return { x: (cx - rect.left) * (width / rect.width), y: (cy - rect.top) * (height / rect.height) };
+    }
+
+    function handlePress(e) {
+        const pos = getPos(e);
+        
+        if (state.currentView === 'LOGIN' && pos.y > 500 && pos.y < 580) { state.pressedTarget = 'login_btn'; state.anim.targetBtnScale = 0.94; }
+        
+        else if ((state.currentView === 'TAB_TODAY' || state.currentTab === 0) && state.todayState !== 'completed' && pos.y > 320 && pos.y < 400) { 
+            state.pressedTarget = 'today_btn'; state.anim.targetBtnScale = 0.94; 
+        }
+        
+        else if (state.currentView === 'TAB_ROUTES' || state.currentTab === 1) {
+            for(let i=0; i<state.routes.length; i++) if(pos.y > 130+i*100 && pos.y < 220+i*100) state.pressedTarget = `route_${i}`;
+            const addY = 130 + state.routes.length * 100;
+            if (pos.y > addY && pos.y < addY + 60) state.pressedTarget = 'add_route';
+        }
+        
+        else if (state.currentView === 'ROUTE_DETAIL') {
+            if(pos.y < 120 && pos.x < 150) state.pressedTarget = 'back_to_routes'; 
+            else {
+                const rt = state.routes[state.selectedRouteIndex];
+                for(let i=0; i<rt.nodes.length; i++) if(pos.y > 150+i*85 && pos.y < 222+i*85) state.pressedTarget = `node_${i}`;
+                const addY = 150 + rt.nodes.length * 85;
+                if(pos.y > addY && pos.y < addY + 54) state.pressedTarget = 'add_node';
+            }
+        }
+        
+        else if (state.currentView === 'NODE_EDIT') {
+            if(pos.y < 120 && pos.x < 150) state.pressedTarget = 'back_to_detail'; 
+            const nd = state.routes[state.selectedRouteIndex].nodes[state.selectedNodeIndex];
+            // 修复精确坐标：Node Edit Switches
+            if(pos.x > 300 && pos.y > 470 && pos.y < 550) { nd.isTransfer = !nd.isTransfer; state.pressedTarget = 'switch_toggle'; }
+            if(pos.x > 300 && pos.y > 620 && pos.y < 700) { nd.requireConfirm = !nd.requireConfirm; state.pressedTarget = 'switch_toggle'; }
+            // 修复精确坐标：保存和删除按钮
+            if(pos.y > 710 && pos.y < 780) state.pressedTarget = 'save_node';
+            if(pos.y > 780 && pos.y < 830) state.pressedTarget = 'delete_node';
+        }
+
+        else if (state.currentView === 'TAB_SETTINGS' || state.currentTab === 3) {
+            // Settings Switches
+            if(pos.x > 300 && pos.y > 180 && pos.y < 250) { state.settings.autoStart = !state.settings.autoStart; state.pressedTarget = 'switch_toggle'; }
+            if(pos.x > 300 && pos.y > 230 && pos.y < 300) { state.settings.skipHoliday = !state.settings.skipHoliday; state.pressedTarget = 'switch_toggle'; }
+            // Logout
+            if(pos.y > 510 && pos.y < 570) state.pressedTarget = 'logout';
+        }
+
+        // Bottom Tab Nav Check
+        if (['TAB_TODAY', 'TAB_ROUTES', 'TAB_HISTORY', 'TAB_SETTINGS'].includes(state.currentView) || state.currentView.startsWith('TAB_')) {
+            if (pos.y > 750 && pos.y < 830) {
+                state.currentTab = Math.floor(pos.x / (width/4));
+                state.currentView = ['TAB_TODAY', 'TAB_ROUTES', 'TAB_HISTORY', 'TAB_SETTINGS'][state.currentTab];
+            }
+        }
+    }
+
+    function handleRelease() {
+        if (!state.pressedTarget || state.pressedTarget === 'switch_toggle') { state.pressedTarget = null; return; }
+
+        if (state.pressedTarget === 'login_btn') { state.currentView = 'TAB_TODAY'; state.currentTab = 0; }
+        else if (state.pressedTarget === 'today_btn') {
+            if(state.activeNodeIdx < state.routes[0].nodes.length - 1) {
+                state.anim.animatingLineIndex = state.activeNodeIdx; state.anim.targetLineProgress = 1;
+                setTimeout(() => {
+                    state.activeNodeIdx++; state.anim.lineProgress = 0; state.anim.targetLineProgress = 0; state.anim.animatingLineIndex = -1;
+                }, 400);
+            } else state.todayState = 'completed';
+        }
+        else if (state.pressedTarget === 'add_route') {
+            state.routes.push({
+                id: state.routes.length + 1, name: "新备用路线", time: "0分钟", isActive: false,
+                nodes: [{ title: "新阶段", time: "0 分钟", type: "未定义", location: "请选择", radius: "100 米", metro: "无", isTransfer: false, reminder: "请输入提醒", requireConfirm: true }]
+            });
+            state.selectedRouteIndex = state.routes.length - 1;
+            state.currentView = 'ROUTE_DETAIL';
+        }
+        else if (state.pressedTarget.startsWith('route_')) { state.selectedRouteIndex = parseInt(state.pressedTarget.split('_')[1]); state.currentView = 'ROUTE_DETAIL'; }
+        else if (state.pressedTarget === 'back_to_routes') { state.currentView = 'TAB_ROUTES'; state.currentTab = 1; }
+        else if (state.pressedTarget === 'add_node') {
+            const rt = state.routes[state.selectedRouteIndex];
+            rt.nodes.push({ title: "新节点阶段", time: "0 分钟", type: "步行", location: "请选择", radius: "100 米", metro: "无", isTransfer: false, reminder: "请输入提醒文案", requireConfirm: true });
+            state.selectedNodeIndex = rt.nodes.length - 1;
+            state.currentView = 'NODE_EDIT';
+        }
+        else if (state.pressedTarget.startsWith('node_')) { state.selectedNodeIndex = parseInt(state.pressedTarget.split('_')[1]); state.currentView = 'NODE_EDIT'; }
+        else if (state.pressedTarget === 'back_to_detail' || state.pressedTarget === 'save_node') { state.currentView = 'ROUTE_DETAIL'; }
+        else if (state.pressedTarget === 'delete_node') {
+            state.routes[state.selectedRouteIndex].nodes.splice(state.selectedNodeIndex, 1);
+            state.currentView = 'ROUTE_DETAIL';
+        }
+        else if (state.pressedTarget === 'logout') { state.currentView = 'LOGIN'; state.todayState = 'active'; state.activeNodeIdx = 1; }
+        
+        state.anim.targetBtnScale = 1;
+        state.pressedTarget = null;
+    }
+
+    canvas.addEventListener('mousedown', handlePress); canvas.addEventListener('touchstart', handlePress, { passive: true });
+    window.addEventListener('mouseup', handleRelease); window.addEventListener('touchend', handleRelease);
+
+    render();
+</script>
+</body>
+</html>
